@@ -239,8 +239,8 @@ def robustness_cf(X_all, predict_fn, explain_batch, maxv, delta, k, m, seed):
     q_mask = cls_pert == cls_orig.repeat_interleave(k)
     E_X = explain_batch(X_all[idx].numpy(), desc="fRobu: CF(x)")
     E_pert = explain_batch(X_pert_all[q_mask].numpy(), desc="fRobu: CF(x')")
-    sel_rows = torch.nonzero(q_mask, as_tuple=True)[0].numpy()
-    d = np.linalg.norm(E_X[sel_rows] - E_pert, axis=-1)  # L2, like _euclidean
+    sel_rows = torch.nonzero(q_mask, as_tuple=True)[0] // k  # flat (m*k) index -> base-instance row
+    d = np.linalg.norm(E_X[sel_rows.numpy()] - E_pert, axis=-1)  # L2, like _euclidean
     ok = np.isfinite(d)
     return {"fRobu": float((1.0 - d[ok] / maxv).mean()) if ok.any() else float("nan"),
             "rob_valid_rate": float(q_mask.float().mean()),
