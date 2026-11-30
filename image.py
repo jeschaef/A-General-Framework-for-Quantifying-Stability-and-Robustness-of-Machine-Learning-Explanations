@@ -185,12 +185,12 @@ for pert in ['Gaussian']: #args.perts:
             model.checkpoint(f"model/train_{epoch:04d}.pth")
             # lr.step(test_hist[epoch])
 
-        # if epoch < epochs:
-        #     best_epoch = test_hist[:epoch + 1].argmin()
-        # else:
-        #     best_epoch = test_hist.argmin()
-        # print(f"best_epoch: {best_epoch}, loss: {test_hist[best_epoch]:.4f}")
-        # model.resume(f"model/pretrain_{best_epoch:04d}.pth")
+        if epoch < epochs:
+            best_epoch = test_hist[:epoch + 1].argmin()
+        else:
+            best_epoch = test_hist.argmin()
+        print(f"best_epoch: {best_epoch}, loss: {test_hist[best_epoch]:.4f}")
+        model.resume(f"model/pretrain_{best_epoch:04d}.pth")
 
         # Evaluation after training
         stab_after = []
@@ -209,96 +209,96 @@ for pert in ['Gaussian']: #args.perts:
         print(f"Stability after training: {np.mean(stab_after):.4f}")
 
 
-# model.eval()
-# acc_time = 0
-# batches = 0
-# with torch.no_grad():
-#     for X, y in test_loader:  # Iterate in batches over the training/test dataset.
-#         start_time = time.time_ns()
-#         out = model(X.to(device))
-#         acc_time += (time.time_ns() - start_time)
-#         batches += 1
-#         loss = cross_entropy(out, y.to(device)).detach().cpu().mean()
-#         print(f"loss (batch) {loss:.2f}")
-#         # break
-# print(
-#     f"Acc Time: {acc_time:.2f} ns, time per batch: {acc_time / batches:.2f} ns")
+model.eval()
+acc_time = 0
+batches = 0
+with torch.no_grad():
+    for X, y in test_loader:  # Iterate in batches over the training/test dataset.
+        start_time = time.time_ns()
+        out = model(X.to(device))
+        acc_time += (time.time_ns() - start_time)
+        batches += 1
+        loss = cross_entropy(out, y.to(device)).detach().cpu().mean()
+        print(f"loss (batch) {loss:.2f}")
+        # break
+print(
+    f"Acc Time: {acc_time:.2f} ns, time per batch: {acc_time / batches:.2f} ns")
 
 
-# exp = 'SHAP'
-# infid, max_sen = evaluate_infid_sen(test_loader, model, exp, 'Square', args.sen_r, args.sen_N)
-# output_log.write(exp, infid, max_sen)
-# print(output_log)
-# for exp in args.exps:
-#     for pert in args.perts:
-#         print('Perturbation =', pert, '/ Explanation =', exp)
-#         infid, max_sen = evaluate_infid_sen(test_loader, model, exp, pert, args.sen_r, args.sen_N)
-#         # evaluate_stab(test_loader, model, exp, pert, sen_r, sen_N)
-#         output_log.write(exp, infid, max_sen)
-#         print(output_log)
-#
-#
-# for sg in args.sgs:
-#     for pert in args.perts:
-#         print('Perturbation =', pert, '/ Smooth-Grad =', sg)
-#         infid, max_sen = evaluate_infid_sen(test_loader, model, 'Smooth_Grad', pert, args.sen_r, args.sen_N, args.sg_r,
-#                                             args.sg_N,
-#                                             given_expl=sg)
-#         output_log.write(sg + '-SG', infid, max_sen)
-#         print(output_log)
+exp = 'SHAP'
+infid, max_sen = evaluate_infid_sen(test_loader, model, exp, 'Square', args.sen_r, args.sen_N)
+output_log.write(exp, infid, max_sen)
+print(output_log)
+for exp in args.exps:
+    for pert in args.perts:
+        print('Perturbation =', pert, '/ Explanation =', exp)
+        infid, max_sen = evaluate_infid_sen(test_loader, model, exp, pert, args.sen_r, args.sen_N)
+        # evaluate_stab(test_loader, model, exp, pert, sen_r, sen_N)
+        output_log.write(exp, infid, max_sen)
+        print(output_log)
+
+
+for sg in args.sgs:
+    for pert in args.perts:
+        print('Perturbation =', pert, '/ Smooth-Grad =', sg)
+        infid, max_sen = evaluate_infid_sen(test_loader, model, 'Smooth_Grad', pert, args.sen_r, args.sen_N, args.sg_r,
+                                            args.sg_N,
+                                            given_expl=sg)
+        output_log.write(sg + '-SG', infid, max_sen)
+        print(output_log)
 
 
 
-# train_loader, test_loader = loader.mnist_loaders(batch_size=1)
-# N = 10
-# E = {}
-#
-# pert = 'Gaussian' #args.perts[0]
-# if pert == 'Square':
-#     binary_I = True
-# elif pert == 'Gaussian':
-#     binary_I = False
-#
-# for exp in ['Square', 'Grad', 'Int_Grad', 'GBP']:
-#     print('Perturbation =', pert, '/ Explanation =', exp)
-#
-#     Elist = []
-#     for i, (X, y) in enumerate(test_loader):
-#
-#         if i >= N:
-#             break
-#
-#         # fig = plt.figure()
-#         # ax = fig.add_subplot(1,1,1)
-#         # ax.imshow(X.reshape(28,28), cmap=plt.cm.gray, vmin=0, vmax=1)
-#         # ax.axis('off')
-#         # plt.show()
-#
-#
-#         y = y.long()
-#         if y.dim() == 2:
-#             y = y.squeeze(1)
-#
-#         expl, pdt = get_explanation_pdt(X, model, y[0], exp, n_samples=10)
-#         Elist.append(expl)
-#     E[exp] = Elist
-#
-# for sg in args.sgs:
-#     print('Perturbation =', pert, '/ Explanation =', sg, "-SG")
-#
-#     Elist = []
-#     for i, (X, y) in enumerate(test_loader):
-#
-#         if i >= N:
-#             break
-#
-#         y = y.long()
-#         if y.dim() == 2:
-#             y = y.squeeze(1)
-#
-#         expl, pdt = get_explanation_pdt(X, model, y[0], "Smooth_Grad", sg_r=args.sg_r, sg_N=args.sg_N,
-#                                         given_expl=sg, binary_I=binary_I, n_samples=3)
-#         Elist.append(expl)
-#     E[f"{sg}-SG"] = Elist
+train_loader, test_loader = loader.mnist_loaders(batch_size=1)
+N = 10
+E = {}
+
+pert = 'Gaussian' #args.perts[0]
+if pert == 'Square':
+    binary_I = True
+elif pert == 'Gaussian':
+    binary_I = False
+
+for exp in ['Square', 'Grad', 'Int_Grad', 'GBP']:
+    print('Perturbation =', pert, '/ Explanation =', exp)
+
+    Elist = []
+    for i, (X, y) in enumerate(test_loader):
+
+        if i >= N:
+            break
+
+        # fig = plt.figure()
+        # ax = fig.add_subplot(1,1,1)
+        # ax.imshow(X.reshape(28,28), cmap=plt.cm.gray, vmin=0, vmax=1)
+        # ax.axis('off')
+        # plt.show()
+
+
+        y = y.long()
+        if y.dim() == 2:
+            y = y.squeeze(1)
+
+        expl, pdt = get_explanation_pdt(X, model, y[0], exp, n_samples=10)
+        Elist.append(expl)
+    E[exp] = Elist
+
+for sg in args.sgs:
+    print('Perturbation =', pert, '/ Explanation =', sg, "-SG")
+
+    Elist = []
+    for i, (X, y) in enumerate(test_loader):
+
+        if i >= N:
+            break
+
+        y = y.long()
+        if y.dim() == 2:
+            y = y.squeeze(1)
+
+        expl, pdt = get_explanation_pdt(X, model, y[0], "Smooth_Grad", sg_r=args.sg_r, sg_N=args.sg_N,
+                                        given_expl=sg, binary_I=binary_I, n_samples=3)
+        Elist.append(expl)
+    E[f"{sg}-SG"] = Elist
 
 

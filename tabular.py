@@ -167,12 +167,13 @@ subset_n = 100              # evaluation subset size
 n_subsets = 50              # random removal subsets per instance (faithfulness)
 
 crmo_lr = 1e-3              # CRMO learning rate (use same optimizer for momentum)
+epochs = 3
 
 s_algorithm=KMeans          # Stability parameters
 s_min_k=2
 s_max_k=10
 
-explainers = ["grad", "ixg", "smoothgrad", "smoothgrad_sq", "ig", "gxa", "gradshap"]
+explainers = ["grad", "ixg", "smoothgrad", "smoothgrad_sq", "ig", "gradshap"]
 lambda_configurations = [
     (0, 0), (1, 0), (0, 1), (1, 1), (3, 1), (1, 3)
 ]

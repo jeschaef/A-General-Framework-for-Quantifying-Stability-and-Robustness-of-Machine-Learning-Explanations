@@ -37,6 +37,7 @@ dataset = ShapeGGen(
 
 
 data = dataset.get_graph(use_fixed_split=True).to(device)
+print(data)
 criterion = CrossEntropyLoss()
 
 def pretrain():
