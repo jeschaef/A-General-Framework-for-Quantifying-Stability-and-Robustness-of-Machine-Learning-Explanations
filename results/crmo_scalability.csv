@@ -1,0 +1,4 @@
+n,source,val_acc,explain_time_s,maxv_time_s,stability_time_s,robustness_time_s,pretrain_epoch_time_s,crmo_epoch_time_s,crmo_total_time_s,crmo_epochs_run,crmo_steps,crmo_overhead_x,maxv_pairwise_distances,crmo_pair_comparisons,crmo_candidate_perturbations,crmo_valid_perturbations,robustness_comparisons,robustness_valid_perturbations,peak_rss_mb_explain,peak_rss_mb_stability,peak_rss_mb_robustness,peak_rss_mb_crmo
+500,compas,0.68,0.006,0.079,2.445,0.048,0.015,0.146,0.292,2,16,9.49,124750,1024,100000,93091,6400,5770,792.5,806.5,806.5,825.4
+5000,compas,0.67,0.004,4.303,0.886,0.011,0.13,5.221,10.442,2,158,40.12,12497500,10112,1000000,916236,6400,5853,807.4,814.0,814.0,838.4
+10000,bootstrap,0.696,0.007,4.276,1.309,0.011,0.265,2.543,5.087,2,314,9.61,12497500,20096,2000000,1791815,6400,5684,817.1,1394.6,1393.5,1417.6

@@ -1,0 +1,4 @@
+n,source,val_acc,explain_time_s,maxv_time_s,stability_time_s,robustness_time_s,pretrain_epoch_time_s,crmo_epoch_time_s,crmo_total_time_s,crmo_epochs_run,crmo_steps,crmo_overhead_x,maxv_pairwise_distances,crmo_pair_comparisons,crmo_candidate_perturbations,crmo_valid_perturbations,robustness_comparisons,robustness_valid_perturbations,peak_rss_mb_explain,peak_rss_mb_stability,peak_rss_mb_robustness,peak_rss_mb_crmo
+400,adult,0.7875,0.002,0.032,2.407,0.012,0.011,0.115,0.23,2,14,10.4,79800,896,80000,76588,6400,5866,800.7,811.8,811.8,833.7
+4000,adult,0.805,0.004,5.843,10.48,0.058,0.115,1.622,3.244,2,126,14.15,7998000,8064,800000,769015,6400,6083,813.8,819.6,819.6,840.7
+40000,adult,0.8037,0.019,4.294,4.492,0.009,1.004,9.666,19.333,2,1250,9.63,12497500,80000,8000000,7709603,6400,5999,829.7,1434.5,1429.4,1437.9
