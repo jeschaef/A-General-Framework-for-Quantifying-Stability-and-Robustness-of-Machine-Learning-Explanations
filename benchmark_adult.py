@@ -94,7 +94,6 @@ cf_rob_k=100 # 25
 cf_chunk=64 # queries per DiCE call
 space="auto" # feature space for DiCE's model interface (auto = probe)
 total_cfs=1
-cf_repr="cf" # CF explanation representation: x_CF ("cf") or x - x_CF ("delta")
 
 
 ATTR_EXPLAINERS = ["grad", "ixg", "smoothgrad", "smoothgrad_sq", "ig", "gradshap"]
@@ -210,7 +209,7 @@ def stability_scores(X_np, E_np, min_k, max_k, seed):
             s[0, i, j] = adjusted_rand_score(A[k1], B[k2])
             s[1, i, j] = adjusted_mutual_info_score(A[k1], B[k2])
             s[2, i, j] = homogeneity_completeness_v_measure(A[k1], B[k2])[2]
-    return {"fStab": float(s.max()),
+    return {"fStab": float(s.max()), "fStabMean": float(s.mean()),
             "Stab-ARI": float(s[0].max()), "Stab-AMI": float(s[1].max()),
             "Stab-V": float(s[2].max()), "n_stab": int(len(X_np))}
 
@@ -481,41 +480,42 @@ print(f"[cf] robustness budget per CF explainer: {cf_rob_m} instances x "
       f"DiCE is stochastic; scores vary slightly across runs.")
 
 for method in CF_METHODS:
-    try:
-        exp = DiceCls(d, dice_model, method=method)
-    except Exception as e:
-        print(f"[{method}] DiCE init failed: {e}")
-        continue
-    cache_C = os.path.join("cache", f"Adult_CF_{method}_{cf_repr}.npy")
-    C = generate_cf_matrix(exp, Xe_np, features, total_cfs, cf_chunk,
-                           f"[{method}] CFs on eval rows", cache_C, redo)
-    E = C if cf_repr == "cf" else C - Xe_np
-    valid = np.isfinite(E).all(1)
-    if valid.sum() < 30:
-        print(f"[{method}] only {int(valid.sum())} valid CFs -- skipping")
-        continue
-    stab = stability_scores(Xe_np[valid].astype(np.float64),
-                            E[valid].astype(np.float64),
-                            min_k, max_k, seed)
-    maxv = compute_maxv_cf(torch.tensor(E))
-    expl_batch = make_cf_explain_batch(exp, features, total_cfs, cf_chunk, cf_repr)
-    r = robustness_cf(X_eval_cf, predict_fn, expl_batch, maxv, delta,
-                      cf_rob_k, cf_rob_m, seed)
-    okC = np.isfinite(C).all(1)
-    diff = np.abs(C[okC] - Xe_np[okC])
-    rows.append({"explainer": f"CF-{method}", "family": "CF (DiCE)", **stab,
-                 "fRobu": r["fRobu"], "rob_valid_rate": r["rob_valid_rate"],
-                 "n_rob": r["n_rob"],
-                 "CF_validity": float(okC.mean()),
-                 "CF_sparsity": float((diff > 1e-3).sum(1).mean() / len(features)),
-                 "CF_proximity_L1": float(diff.sum(1).mean()),
-                 "CF_proximity_L2": float(np.linalg.norm(diff, axis=1).mean())})
-    print(f"[{method}] " + "  ".join(f"{k}={v:.4f}" for k, v in rows[-1].items()
-                                     if isinstance(v, float)))
+    for cf_repr in ["delta", "cf"]:
+        try:
+            exp = DiceCls(d, dice_model, method=method)
+        except Exception as e:
+            print(f"[{method}] DiCE init failed: {e}")
+            continue
+        cache_C = os.path.join("cache", f"Adult_CF_{method}_{cf_repr}.npy")
+        C = generate_cf_matrix(exp, Xe_np, features, total_cfs, cf_chunk,
+                               f"[{method}] CFs on eval rows", cache_C, redo)
+        E = C if cf_repr == "cf" else C - Xe_np
+        valid = np.isfinite(E).all(1)
+        if valid.sum() < 30:
+            print(f"[{method}] only {int(valid.sum())} valid CFs -- skipping")
+            continue
+        stab = stability_scores(Xe_np[valid].astype(np.float64),
+                                E[valid].astype(np.float64),
+                                min_k, max_k, seed)
+        maxv = compute_maxv_cf(torch.tensor(E))
+        expl_batch = make_cf_explain_batch(exp, features, total_cfs, cf_chunk, cf_repr)
+        r = robustness_cf(X_eval_cf, predict_fn, expl_batch, maxv, delta,
+                          cf_rob_k, cf_rob_m, seed)
+        okC = np.isfinite(C).all(1)
+        diff = np.abs(C[okC] - Xe_np[okC])
+        rows.append({"explainer": f"CF-{method}", "family": "CF (DiCE)", **stab,
+                     "fRobu": r["fRobu"], "rob_valid_rate": r["rob_valid_rate"],
+                     "n_rob": r["n_rob"],
+                     "CF_validity": float(okC.mean()),
+                     "CF_sparsity": float((diff > 1e-3).sum(1).mean() / len(features)),
+                     "CF_proximity_L1": float(diff.sum(1).mean()),
+                     "CF_proximity_L2": float(np.linalg.norm(diff, axis=1).mean())})
+        print(f"[{method}] " + "  ".join(f"{k}={v:.4f}" for k, v in rows[-1].items()
+                                         if isinstance(v, float)))
 
 
 
-cols = ["family", "fStab", "Stab-ARI", "Stab-AMI", "Stab-V", "fRobu",
+cols = ["family", "fStab", "fStabMean", "Stab-ARI", "Stab-AMI", "Stab-V", "fRobu",
         "rob_valid_rate", "n_stab", "n_rob", "CF_validity", "CF_sparsity",
         "CF_proximity_L1", "CF_proximity_L2"]
 df = pd.DataFrame(rows).set_index("explainer")
