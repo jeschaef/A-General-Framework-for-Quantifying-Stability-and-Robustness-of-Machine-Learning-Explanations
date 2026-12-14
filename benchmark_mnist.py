@@ -50,6 +50,7 @@ from util import ssim  # custom SSIM for flat 28*28 vectors, data_range=1
 # Configuration
 # =============================================================================
 
+redo = False
 seed = 0
 torch.manual_seed(seed)
 np.random.seed(seed)
@@ -58,6 +59,7 @@ torch.set_default_dtype(torch.float32)
 binary_I = False
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
+print(torch.version.cuda)
 
 N = 1000             # image classification, N=1000
 batch_size = 256
@@ -80,11 +82,13 @@ noise_scale = 0.10        # TODO: std of the Gaussian input noise
 robu_norm = "max"         # TODO: 'max' | 'ref_mean' | 'none' (normalization of d)
 
 # explanation generation
-pdt_n_samples = 10        # n_samples for non-SG explainers
-sg_n_samples = 1          # sg_N drives the smoothing
 ssim_as_distance = True   # use 1-SSIM as the distance; False = raw util.ssim
 cache_dir = "cache"
 out_dir = "results"
+sen_r=0.1
+sen_N=50
+sg_r=0.2
+sg_N=50
 
 
 # Column names
@@ -113,30 +117,24 @@ CVIS = {"ari": adjusted_rand_score, "ami": adjusted_mutual_info_score, "v": v_me
 # Explanation generation
 # =============================================================================
 
-def explainer_call(model, img, label, spec, sa_args, binary_I):
-    method, is_sg, given = spec
-    if is_sg:
-        return get_explanation_pdt(img, model, label, "Smooth_Grad",
-                                   sg_r=sa_args.sg_r, sg_N=sa_args.sg_N,
-                                   given_expl=given, binary_I=binary_I,
-                                   n_samples=sg_n_samples)
-    return get_explanation_pdt(img, model, label, method, n_samples=pdt_n_samples)
 
-
-def generate_explanations(name, spec, X, y, model, sa_args,  binary_I, redo=False):
+def generate_explanations(name, spec, X, y, model, sg_r=None, sg_N=None,
+                          binary_I=False, redo=False):
     path = os.path.join(cache_dir, f"E_{name}.npy")
     if os.path.exists(path) and not redo:
         return np.load(path)
-    E = np.zeros((len(X), 28, 28))
+    E = np.zeros(X.shape)
     for i in tqdm(range(len(X)), desc=f"[{name}] explanations"):
         img = X[i].reshape(1, 1, 28, 28).to(device)
-        expl, _ = explainer_call(model, img, y[i].long(), spec, sa_args, binary_I)
+        expl, _ = get_explanation_pdt(img, model, y[i], spec[0], sg_r=sg_r, sg_N=sg_N,
+                                      given_expl=spec[2], binary_I=binary_I)
         E[i] = expl.reshape(28, 28)
     np.save(path, E)
     return E
 
 
-def generate_perturbed(name, spec, X, model, sa_args,  binary_I, redo=False):
+def generate_perturbed(name, spec, X, model, sg_r=None, sg_N=None,
+                          binary_I=False, redo=False):
     """Prediction-preserving Gaussian perturbations x' of x (argmax f(x') = argmax f(x));
     the label passed to the explainer is the (preserved) predicted class."""
     path = os.path.join(cache_dir, f"Epert_{name}.npy")
@@ -157,7 +155,8 @@ def generate_perturbed(name, spec, X, model, sa_args,  binary_I, redo=False):
                 p = int(model(xt).argmax(1).item())
             if p != int(base_pred[i]):
                 continue
-            expl, _ = explainer_call(model, xt, torch.tensor(p), spec, sa_args, binary_I)
+            expl, _ = get_explanation_pdt(xt, model, y[i], spec[0], sg_r=sg_r, sg_N=sg_N,
+                                given_expl=spec[2], binary_I=binary_I)
             E[i, kept] = expl.reshape(-1)
             kept += 1
     np.save(path, E)
@@ -184,7 +183,7 @@ def stab_features(Fx, Fe, algo, cvi=None, agg=None):
 
 def stab_precomputed(dX, dE, cvi=None, agg=None, linkage=None):
     f = CVIS[cvi]
-    kw = {_PRECOMP_KW: "precomputed", "linkage": linkage}
+    kw = {"metric": "precomputed", "linkage": linkage}
     scores = []
     for k in range(k_min, k_max + 1):
         px = sklearn.cluster.AgglomerativeClustering(n_clusters=k, **kw).fit_predict(dX)
@@ -219,7 +218,7 @@ def robu_score(E_base, E_pert, variant):
         idx = np.argwhere(valid)
         Eall = np.vstack([E_base, E_pert[valid[:, 0], valid[:, 1]]])
         emb = umap.UMAP(n_components=umap_components,
-                        random_state=umap_random_state).fit_transform(Eall)
+                        random_state=seed).fit_transform(Eall)
         b, p = emb[:len(E_base)], emb[len(E_base):]
         d = np.full(E_pert.shape[:2], np.nan)
         for kk, (i, j) in enumerate(idx):
@@ -278,128 +277,131 @@ def precomputed_matrices(name, E_flat, X_flat):
 # =============================================================================
 
 
-def calibrate_stab(reps):
-    results = []
-    for cvi, agg, linkage in itertools.product(
-            ["ari", "ami", "v"], ["mean", "max"], ["average", "complete", "single"]):
-        deltas = []
-        for name, r in reps.items():
-            s = [stab_features(r["X_pca"], r["E_pca"], "kmeans", cvi, agg),
-                 stab_features(r["X_pca"], r["E_pca"], "agglo", cvi, agg)]
-            if r["X_umap"] is not None:
-                s += [stab_features(r["X_umap"], r["E_umap"], "kmeans", cvi, agg),
-                      stab_features(r["X_umap"], r["E_umap"], "agglo", cvi, agg)]
-            else:
-                s += [np.nan, np.nan]
-            s += [stab_precomputed(r["dX"]["MSE"], r["dE"]["MSE"], cvi, agg, linkage),
-                  stab_precomputed(r["dX"]["Cos"], r["dE"]["Cos"], cvi, agg, linkage),
-                  stab_precomputed(r["dX"]["SSIM"], r["dE"]["SSIM"], cvi, agg, linkage)]
-            deltas.append(np.abs(np.array(s) - np.array(REFERENCE[name][2:9])))
-        mae = np.nanmean(np.concatenate(deltas))
-        results.append((mae, cvi, agg, linkage))
-        print(f"cvi={cvi:4s} agg={agg:4s} linkage={linkage:8s} -> stab-MAE {mae:.4f}")
-    best = min(results)
-    print(f"\nBEST: cvi={best[1]}, agg={best[2]}, linkage={best[3]} (MAE {best[0]:.4f})")
+# def calibrate_stab(reps):
+#     results = []
+#     for cvi, agg, linkage in itertools.product(
+#             ["ari", "ami", "v"], ["mean", "max"], ["average", "complete", "single"]):
+#         deltas = []
+#         for name, r in reps.items():
+#             s = [stab_features(r["X_pca"], r["E_pca"], "kmeans", cvi, agg),
+#                  stab_features(r["X_pca"], r["E_pca"], "agglo", cvi, agg)]
+#             if r["X_umap"] is not None:
+#                 s += [stab_features(r["X_umap"], r["E_umap"], "kmeans", cvi, agg),
+#                       stab_features(r["X_umap"], r["E_umap"], "agglo", cvi, agg)]
+#             else:
+#                 s += [np.nan, np.nan]
+#             s += [stab_precomputed(r["dX"]["MSE"], r["dE"]["MSE"], cvi, agg, linkage),
+#                   stab_precomputed(r["dX"]["Cos"], r["dE"]["Cos"], cvi, agg, linkage),
+#                   stab_precomputed(r["dX"]["SSIM"], r["dE"]["SSIM"], cvi, agg, linkage)]
+#             deltas.append(np.abs(np.array(s) - np.array(REFERENCE[name][2:9])))
+#         mae = np.nanmean(np.concatenate(deltas))
+#         results.append((mae, cvi, agg, linkage))
+#         print(f"cvi={cvi:4s} agg={agg:4s} linkage={linkage:8s} -> stab-MAE {mae:.4f}")
+#     best = min(results)
+#     print(f"\nBEST: cvi={best[1]}, agg={best[2]}, linkage={best[3]} (MAE {best[0]:.4f})")
 
 
 
+def main():
+    sa_args = Args(config.args)
+    model = loader.mnist_load_model(f"saliency_evaluation/{sa_args.model}",
+                                    state_dict=True, tf=True).to(device)
+    model.eval()
+    _, test_loader = loader.mnist_loaders(batch_size=batch_size, N=N, N_test=N)
 
-sa_args = Args(config.args)
-model = loader.mnist_load_model(f"saliency_evaluation/{sa_args.model}",
-                                state_dict=True, tf=True).to(device)
-model.eval()
-_, test_loader = loader.mnist_loaders(batch_size=batch_size, N=N, N_test=N)
+    Xs, ys, n = [], [], 0
+    for X, y in test_loader:
+        y = y.long()
+        if y.dim() == 2:
+            y = y.squeeze(1)
+        Xs.append(X); ys.append(y); n += len(X)
+        if n >= N:
+            break
+    X, y = torch.cat(Xs)[:N], torch.cat(ys)[:N]
+    with torch.no_grad():
+        acc = (model(X.to(device)).argmax(1).cpu() == y).float().mean().item()
+    print(f"Pretrained model accuracy on the {N} evaluation samples: {acc:.4f}")
 
-Xs, ys, n = [], [], 0
-for X, y in test_loader:
-    y = y.long()
-    if y.dim() == 2:
-        y = y.squeeze(1)
-    Xs.append(X); ys.append(y); n += len(X)
-    if n >= N:
-        break
-X, y = torch.cat(Xs)[:N], torch.cat(ys)[:N]
-with torch.no_grad():
-    acc = (model(X.to(device)).argmax(1).cpu() == y).float().mean().item()
-print(f"Pretrained model accuracy on the {N} evaluation samples: {acc:.4f}")
+    X_flat = X.reshape(N, -1).cpu().numpy()
+    names = list(EXPLAINERS)
+    rows, reps = {}, {}
+    dX_shared = None
+    _, test_loader = loader.mnist_loaders(batch_size=batch_size, N=1, N_test=1) # for evaluate_infid_sen
 
-X_flat = X.reshape(N, -1).cpu().numpy()
-names = list(EXPLAINERS)
-rows, reps = {}, {}
-dX_shared = None
+    for name in names:
+        spec = EXPLAINERS[name]
+        if name == "SHAP":
+            print("WARNING: SHAP (KernelSHAP, 784 features) is very slow — "
+                  f"~{N}*(1+{n_pert}) explanation calls.")
 
-for name in names:
-    spec = EXPLAINERS[name]
-    if name == "SHAP":
-        print("WARNING: SHAP (KernelSHAP, 784 features) is very slow — "
-              f"~{N}*(1+{n_pert}) explanation calls.")
+        # 1) explanations
+        E = generate_explanations(name, spec, X, y, model, sg_r=sg_r, sg_N=sg_N, binary_I=binary_I)
+        E_flat = E.reshape(N, -1)
 
-    # 1) explanations
-    E = generate_explanations(name, spec, X, y, model, sa_args, binary_I)
-    E_flat = E.reshape(N, -1)
+        # 2) Inf / MS
+        if spec[1]:
+            infid, maxsen = evaluate_infid_sen(test_loader, model, spec[0], pert,
+                                               sen_r, sen_N, sg_r, sg_N, given_expl=spec[2])
+        else:
+            infid, maxsen = evaluate_infid_sen(test_loader, model, spec[0], pert,
+                                               sen_r, sen_N)
 
-    # 2) Inf / MS
-    if spec[1]:
-        infid, maxsen = evaluate_infid_sen(test_loader, model, spec[0], pert,
-                                           sa_args.sen_r, sa_args.sen_N,
-                                           sa_args.sg_r, sa_args.sg_N, given_expl=spec[2])
-    else:
-        infid, maxsen = evaluate_infid_sen(test_loader, model, spec[0], pert,
-                                           sa_args.sen_r, sa_args.sen_N)
+        # 3) representations for fStab
+        X_pca = PCA(pca_components, random_state=seed).fit_transform(X_flat)
+        E_pca = PCA(pca_components, random_state=seed).fit_transform(E_flat)
+        X_umap = E_umap = None
+        if umap is not None:
+            X_umap = umap.UMAP(n_components=umap_components,
+                               random_state=seed).fit_transform(X_flat)
+            E_umap = umap.UMAP(n_components=umap_components,
+                               random_state=seed).fit_transform(E_flat)
+        else:
+            print("WARNING: umap-learn missing — UMAP columns will be NaN.")
+        dX_shared = dX_shared or precomputed_matrices("X", X_flat, X_flat)[0]
+        dE = precomputed_matrices(name, E_flat, X_flat)[1]
 
-    # 3) representations for fStab
-    X_pca = PCA(pca_components, random_state=seed).fit_transform(X_flat)
-    E_pca = PCA(pca_components, random_state=seed).fit_transform(E_flat)
-    X_umap = E_umap = None
-    if umap is not None:
-        X_umap = umap.UMAP(n_components=umap_components,
-                           random_state=umap_random_state).fit_transform(X_flat)
-        E_umap = umap.UMAP(n_components=umap_components,
-                           random_state=umap_random_state).fit_transform(E_flat)
-    else:
-        print("WARNING: umap-learn missing — UMAP columns will be NaN.")
-    dX_shared = dX_shared or precomputed_matrices("X", X_flat, X_flat)[0]
-    dE = precomputed_matrices(name, E_flat, X_flat)[1]
+        s = [stab_features(X_pca, E_pca, "kmeans"),
+             stab_features(X_pca, E_pca, "agglo")]
+        s += ([np.nan, np.nan] if X_umap is None else
+              [stab_features(X_umap, E_umap, "kmeans"),
+               stab_features(X_umap, E_umap, "agglo")])
+        s += [stab_precomputed(dX_shared["MSE"], dE["MSE"]),
+              stab_precomputed(dX_shared["Cos"], dE["Cos"]),
+              stab_precomputed(dX_shared["SSIM"], dE["SSIM"])]
 
-    s = [stab_features(X_pca, E_pca, "kmeans"),
-         stab_features(X_pca, E_pca, "agglo")]
-    s += ([np.nan, np.nan] if X_umap is None else
-          [stab_features(X_umap, E_umap, "kmeans"),
-           stab_features(X_umap, E_umap, "agglo")])
-    s += [stab_precomputed(dX_shared["MSE"], dE["MSE"]),
-          stab_precomputed(dX_shared["Cos"], dE["Cos"]),
-          stab_precomputed(dX_shared["SSIM"], dE["SSIM"])]
+        # 4) fRobu
+        E_pert = generate_perturbed(name, spec, X, model, sg_r=sg_r, sg_N=sg_N, binary_I=binary_I, redo=redo)
+        r = [robu_score(E_flat, E_pert, v) for v in ["MSE", "Cos", "SSIM", "UMAP"]]
 
-    # 4) fRobu
-    E_pert = generate_perturbed(name, spec, X, model, sa_args, binary_I)
-    r = [robu_score(E_flat, E_pert, v) for v in ["MSE", "Cos", "SSIM", "UMAP"]]
+        rows[name] = [float(infid), float(maxsen)] + s + r
+        reps[name] = dict(X_pca=X_pca, E_pca=E_pca, X_umap=X_umap, E_umap=E_umap,
+                          dX=dX_shared, dE=dE)
+        print(f"[{name}] " + "  ".join(f"{c}={v:.4f}" for c, v in zip(COLS, rows[name])))
 
-    rows[name] = [float(infid), float(maxsen)] + s + r
-    reps[name] = dict(X_pca=X_pca, E_pca=E_pca, X_umap=X_umap, E_umap=E_umap,
-                      dX=dX_shared, dE=dE)
-    print(f"[{name}] " + "  ".join(f"{c}={v:.4f}" for c, v in zip(COLS, rows[name])))
+    df = pd.DataFrame.from_dict(rows, orient="index", columns=COLS)
+    df.to_csv(os.path.join(out_dir, "MNIST.csv"))
+    df.round(2).to_csv(os.path.join(out_dir, "MNIST_rounded.csv"))
+    corr = df.corr(method="pearson")
+    corr.to_csv(os.path.join(out_dir, "MNIST_correlations.csv"))
+    print("\n=== Table III (rounded) ===\n", df.round(2))
 
-df = pd.DataFrame.from_dict(rows, orient="index", columns=COLS)
-df.to_csv(os.path.join(out_dir, "MNIST.csv"))
-df.round(2).to_csv(os.path.join(out_dir, "MNIST_rounded.csv"))
-corr = df.corr(method="pearson")
-corr.to_csv(os.path.join(out_dir, "MNIST_correlations.csv"))
-print("\n=== Table III (rounded) ===\n", df.round(2))
-
-try:
-    import matplotlib.pyplot as plt
-    fig, ax = plt.subplots(figsize=(9.5, 8))
-    im = ax.imshow(corr.to_numpy(dtype=float), cmap="coolwarm", vmin=-1, vmax=1)
-    ax.set_xticks(range(len(COLS))); ax.set_xticklabels(COLS, rotation=90, fontsize=7)
-    ax.set_yticks(range(len(COLS))); ax.set_yticklabels(COLS, fontsize=7)
-    for i in range(len(COLS)):
-        for j in range(len(COLS)):
-            ax.text(j, i, f"{corr.iloc[i, j]:.2f}", ha="center", va="center", fontsize=5)
-    fig.colorbar(im); fig.tight_layout()
-    fig.savefig(os.path.join(out_dir, "fig1_heatmap.png"), dpi=200)
-except Exception as e:
-    print("heatmap skipped:", e)
+    try:
+        import matplotlib.pyplot as plt
+        fig, ax = plt.subplots(figsize=(9.5, 8))
+        im = ax.imshow(corr.to_numpy(dtype=float), cmap="coolwarm", vmin=-1, vmax=1)
+        ax.set_xticks(range(len(COLS))); ax.set_xticklabels(COLS, rotation=90, fontsize=7)
+        ax.set_yticks(range(len(COLS))); ax.set_yticklabels(COLS, fontsize=7)
+        for i in range(len(COLS)):
+            for j in range(len(COLS)):
+                ax.text(j, i, f"{corr.iloc[i, j]:.2f}", ha="center", va="center", fontsize=5)
+        fig.colorbar(im); fig.tight_layout()
+        fig.savefig(os.path.join(out_dir, "fig1_heatmap.png"), dpi=200)
+    except Exception as e:
+        print("heatmap skipped:", e)
 
 
-# if cli.calibrate:
-#     calibrate_stab(reps)
+    # if cli.calibrate:
+    #     calibrate_stab(reps)
+
+if __name__ == '__main__':
+    main()

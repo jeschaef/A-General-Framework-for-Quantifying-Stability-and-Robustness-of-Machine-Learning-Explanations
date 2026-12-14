@@ -41,7 +41,7 @@ def sample_eps_Inf(image, epsilon, N):
 def get_explanation_pdt(image, model, label, exp, sg_r=None, sg_N=None, given_expl=None, binary_I=False, n_samples=10):
     image_v = Variable(image, requires_grad=True)
     # model.zero_grad()
-    out = model(image_v)
+    out = model(image_v.to("cuda"))
     pdtr = out[:, label]
     pdt = torch.sum(out[:, label])
 

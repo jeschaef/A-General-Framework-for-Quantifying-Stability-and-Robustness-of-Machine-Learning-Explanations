@@ -11,9 +11,10 @@ tqdm>=4.65
 requests>=2.31
 umap-learn>=0.5
 dice-ml>=0.12
-torch>=2.15
+torch>=2.15 # better install with cuda via CMD
 torchvision>=0.29
 torch-geometric>=2.8
+torchmetrics
 scikit-image>=0.26
 ipdb==0.13.9
 pgmpy==0.1.11

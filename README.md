@@ -89,7 +89,5 @@ after / diff rows) and per-configuration loss-curve PNGs.
 
 - All scripts seed `torch` and `numpy` at startup; `scalability.py` additionally
   seeds every measured phase per run (`seed + rep`).
-- Every measured quantity is reported as **mean ± std over 5 runs**; the
-  per-run CSV keeps the raw values.
 - Hardware note: timings and peak-RSS numbers are machine-specific — rerun on
   your own hardware for comparable results.

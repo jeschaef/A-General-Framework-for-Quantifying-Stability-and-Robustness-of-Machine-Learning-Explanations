@@ -1,5 +1,6 @@
 import random as rand
 
+import pandas as pd
 import numpy as np
 import torch
 import tqdm
@@ -13,15 +14,15 @@ from GraphXAI.graphxai.datasets.shape_graph import ShapeGGen
 from GraphXAI.graphxai.explainers import *
 from GraphXAI.graphxai.gnn_models import node_classification
 from GraphXAI.graphxai.gnn_models.node_classification.testing import GIN_3layer_basic
-from GraphXAI.graphxai.metrics.base import calculate_delta
+from GraphXAI.graphxai.metrics.base import calculate_delta, graph_exp_acc, graph_exp_stability, graph_exp_faith
 from robustness import robustness_graph
 from stability import stability
-from util import expl_dist, graph_explain_all
+from util import expl_dist, graph_explain_all, get_exp_method
 
-seed_value = 912
-rand.seed(seed_value)
-np.random.seed(seed_value)
-torch.manual_seed(seed_value)
+seed = 912
+rand.seed(seed)
+np.random.seed(seed)
+torch.manual_seed(seed)
 
 print("CUDA?", torch.cuda.is_available(), torch.version.cuda)
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -40,7 +41,7 @@ data = dataset.get_graph(use_fixed_split=True).to(device)
 print(data)
 criterion = CrossEntropyLoss()
 
-def pretrain():
+def train():
     model = GIN_3layer_basic(32, input_feat = dataset.n_features, classes = 2).to(device)
     optimizer = Adam(model.parameters(), lr = 0.001, weight_decay = 0.001)
 
@@ -53,33 +54,8 @@ def pretrain():
     return model
 
 
-def train():
-    model.train()
-    optimizer = Adam(model.parameters(), lr=1e-5)
-    optimizer.zero_grad()
-    out = model(data.x, data.edge_index)
-    loss_y = criterion(out[data.train_mask], data.y[data.train_mask])
-    rob = measure_robustness()
-    loss = loss_y * (1 - rob)
-    loss.backward()
-    optimizer.step()
-    return loss
 
-
-def train_stab():
-    model.train()
-    optimizer = Adam(model.parameters(), lr=1e-5)
-    optimizer.zero_grad()
-    out = model(data.x, data.edge_index)
-    loss_y = criterion(out[data.train_mask], data.y[data.train_mask])
-    stab = measure_stability()
-    loss = loss_y * (1 - stab)
-    loss.backward()
-    optimizer.step()
-    return loss
-
-
-def measure_robustness():
+def _robustness():
     if algo in ["grad", "gbp", "ig"]:
         weights=np.array([0.5, 0.5, 0])
     elif algo in ["subx", "pgex"]:
@@ -92,8 +68,7 @@ def measure_robustness():
     return robustness_graph(dataset, model, criterion, algo, metric, y_pred=pred, device=device, pgex=pgex)
 
 
-
-def measure_stability():
+def _stability():
     X_act = activation['layer']
     X_dist = cdist(X_act, X_act).cpu()
 
@@ -129,28 +104,12 @@ def measure_stability():
     return stab.max()
 
 # Explain
-algos = [#'gnnex',
-    'grad','cam','gcam','gbp',#'glime',
-         'ig',#'glrp','pgmex','rand',
-         'subx', 'pgex']
+algos = ['grad','cam','gcam','gbp','ig','subx', 'pgex']
 
-robustness = {}
-robustness_after = {}
-for algo in tqdm.tqdm(algos):
-    model = pretrain()
-    pred = model(data.x.to(device), data.edge_index.to(device))
-    pgex = None
-    if algo == "pgex":
-        pgex = PGExplainer(model, emb_layer_name='gin3', max_epochs=10, lr=0.1)
-        pgex.train_explanation_model(data)
-    robustness[algo] = measure_robustness()
-    print("BEFORE", algo, robustness[algo])
-
-    for _ in range(3):
-        loss = train()
-    robustness_after[algo] = measure_robustness()
-    print("AFTER", algo, robustness_after[algo])
-
+model = train()
+pred = model(data.x.to(device), data.edge_index.to(device))
+pgex = PGExplainer(model, emb_layer_name='gin3', max_epochs=10, lr=0.1)
+pgex.train_explanation_model(data)
 
 
 delta = calculate_delta(dataset, torch.where(data.train_mask == True)[0], model, data.y)
@@ -247,8 +206,8 @@ df_means = df_means.rename(columns={0: "gef_feat",
                                       7: "gea_node",
                                       8: "gea_edge"})
 df_vars = pd.DataFrame(data=df_vars.values, index=df_vars.index, columns=df_means.columns)
-df_means.to_csv("results/results.csv")
-df_vars.to_csv("results/results_var.csv")
+df_means.to_csv("results/graph.csv")
+df_vars.to_csv("results/graph_var.csv")
 
 for attribute in df_means:
     if attribute.startswith("gea"):
@@ -260,9 +219,7 @@ for attribute in df_means:
 
 data_cluster_kwargs = {"linkage": "single", "metric": "precomputed"}
 explanation_cluster_kwargs = {"linkage": "single", "metric": "precomputed"}
-pgex = None
 for algo in tqdm.tqdm(algos):
-    model = pretrain()
     layer = getattr(model, "gin2")
     activation = {}
     def get_activation():
@@ -272,9 +229,7 @@ for algo in tqdm.tqdm(algos):
     layer.register_forward_hook(get_activation())
     with torch.no_grad():
         pred = model(data.x.to(device), data.edge_index.to(device))
-    stab = measure_stability()
-    print("BEFORE", algo, stab)
-    loss = train()
-    stab_after = measure_stability()
-    print("AFTER", algo, stab)
+    stab = _stability()
+    rob = _robustness()
+    print(algo, stab, rob)
 
